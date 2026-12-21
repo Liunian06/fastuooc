@@ -1179,6 +1179,7 @@
         images,
         options,
         score: textFromElement(container.querySelector('.scores')),
+        answer: textFromElement(container.querySelector('.answerBox')),
         id: (container.querySelector('.index') || {}).id || (container.querySelector('input[name]') || {}).name || '',
         element: container,
       };
@@ -1945,9 +1946,13 @@
       item.options.forEach((option) => {
         lines.push('- **' + option.label + '.** ' + escapeMarkdown(option.text));
       });
-      if (item.score) {
-        lines.push('');
-        lines.push('> 分值：' + escapeMarkdown(item.score));
+      if (item.score && item.score.length > 0) {
+        lines.push("");
+        lines.push("> 分值：" + escapeMarkdown(item.score));
+      }
+      if (item.answer && item.answer.length > 0) {
+        lines.push("");
+        lines.push("> 答案：" + escapeMarkdown(item.answer));
       }
       lines.push('');
     });
