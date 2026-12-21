@@ -1091,8 +1091,8 @@
     runAIDiscussionLoop(runId, route);
   }
 
-  function getQuizDocuments() {
-    const documents = [document];
+  function getQuizDocuments(rootDoc = document) {
+    const documents = [rootDoc];
     document.querySelectorAll('iframe').forEach((frame) => {
       try {
         if (frame.contentDocument && frame.contentDocument !== document) {
@@ -1185,8 +1185,8 @@
     }).filter((item) => item.question);
   }
 
-  function findQuizQuestions() {
-    for (const doc of getQuizDocuments()) {
+  function findQuizQuestions(docs = getQuizDocuments()) {
+    for (const doc of docs) {
       const questions = extractQuizQuestionsFromDocument(doc);
       if (questions.length) {
         return {
@@ -1954,9 +1954,103 @@
     return lines.join('\n').replace(/\n{3,}/g, '\n\n');
   }
 
-  function exportQuiz() {
-    const result = findQuizQuestions();
+  async function listAllQuizzes(courseId) {
+    let results = [];
+    let courseService = getCourseService();
+    if (!courseService) return [];
+    for (let page = 1, pages = null; pages === null || page <= pages; page ++) {
+      let response = await Promise.resolve(
+        courseService.courseIndexTestList({
+          cid: courseId,
+          page,
+          pagesize: 20,
+        }),
+      );
+      pages = Number(response.data.page.pages);
+      results.push(...response.data.data);
+    }
+    return results;
+  }
+
+  async function waitForQuizInFrame(frame) {
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (!frame.contentDocument) return false;
+      if (hasVisibleQuizQuestions(frame.contentDocument)) return true;
+    }
+    return false;
+  }
+
+  async function exportAllQuizzes(courseId) {
+    const quizzes = await listAllQuizzes(courseId);
+    for (const quizInfo of quizzes) {
+      const name = (quizInfo['section'] ?? '') + (quizInfo['section_text'] ?? '');
+      if (quizInfo['status_code'] !== '20') {
+        logError(`${name}出现未知状态：${quizInfo['status_code']}`);
+        continue;
+      }
+      const testId = Number(quizInfo['id']);
+      
+      // 加载网页
+      notify(`正在加载：${name}`);
+      let frame = document.createElement('iframe');
+      const loadEvent = new Promise((resolve, reject) => {
+        frame.addEventListener("load", () => resolve(frame), { once: true });
+        frame.addEventListener(
+          "error",
+          () => reject(new Error("load error")),
+          { once: true },
+        );
+      });
+      frame.src = `https://www.uooc.net.cn/exam/paper?cid=${courseId}&tid=${testId}`;
+      frame.style.visibility = 'hidden';
+      document.body.appendChild(frame);
+      try {
+        await loadEvent;
+        if (!await waitForQuizInFrame(frame)) {
+          logError(`${name}等待题目加载超时`);
+          continue;
+        }
+        const quizDocs = getQuizDocuments(frame.contentDocument);
+        if (quizDocs.length == 0)
+          throw new Error(
+            "Cannot find quiz documents after waitForQuizInFrame",
+          );
+        notify(`正在导出：${name}`);
+        exportQuiz(quizDocs);
+      } finally {
+        document.body.removeChild(frame);
+      }
+    }
+  }
+
+  function exportQuiz(docs = null) {
+    const result = findQuizQuestions(docs ?? getQuizDocuments());
     if (!result) {
+      if (docs === null) {
+        const pathMatch = location.pathname.match(
+          /\/home\/course(?:\/new)?\/(\d+)$/i,
+        );
+        if (
+          pathMatch != null &&
+          ["#/test", "#/assessment"].includes(location.hash)
+        ) {
+          // 测验列表页面，导出全部
+          const stateService = getStateService();
+          const stateParams = (stateService && stateService.params) || {};
+          const courseId = String(
+            stateParams.courseId || pathMatch[1] || pageWindow.cid || "",
+          );
+          Promise.resolve(exportAllQuizzes(courseId))
+            .then(() => {
+              notify("导出完成");
+            })
+            .catch((error) => {
+              logError("导出全部题目失败", { error });
+            });
+          return;
+        }
+      }
       notify('当前页面未找到可导出的题目');
       return;
     }
